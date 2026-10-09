@@ -192,7 +192,7 @@ internal class EventLoop<K, V>(
               logger.error("Channel send failed when trying to send records.", error)
               closeChannel(error)
             } else {
-              logger.debug("Back-pressuring kafka consumer. Might pause KafkaConsumer on next poll tick.")
+              logger.debug("Back-pressuring kafka consumer. Pausing KafkaConsumer on next poll tick.")
 
               isPolling.set(false)
               scope.launch(outerContext) {
@@ -200,12 +200,15 @@ internal class EventLoop<K, V>(
                  * when send returns we attempt to send and empty set of records down to test the backpressure.
                  * If our "backpressure test" returns we start requesting/polling again. */
                 channel.send(records)
+                // Before the wakeup, or the woken tick can pause again for a full pollTimeout
+                isPolling.set(true)
                 if (isPaused.get()) {
                   consumer.wakeup()
                 }
-                isPolling.set(true)
                 schedulePoll()
               }
+              // Keep polling (paused) so a slow collector doesn't exceed max.poll.interval.ms
+              schedulePoll()
             }
           }
       }
