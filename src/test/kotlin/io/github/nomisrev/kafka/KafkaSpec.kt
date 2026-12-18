@@ -23,11 +23,13 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.AdminClientConfig
 import org.apache.kafka.clients.admin.NewTopic
+import org.apache.kafka.clients.consumer.ConsumerConfig
 import org.apache.kafka.clients.consumer.ConsumerGroupMetadata
+import org.apache.kafka.clients.consumer.ConsumerRecord
+import org.apache.kafka.clients.consumer.KafkaConsumer
 import org.apache.kafka.clients.consumer.OffsetAndMetadata
 import org.apache.kafka.clients.producer.Callback
 import org.apache.kafka.clients.producer.KafkaProducer
@@ -40,6 +42,7 @@ import org.apache.kafka.common.MetricName
 import org.apache.kafka.common.PartitionInfo
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.TopicPartitionReplica
+import org.apache.kafka.common.errors.UnknownTopicOrPartitionException
 import org.apache.kafka.common.Uuid
 import org.apache.kafka.common.serialization.StringDeserializer
 import org.apache.kafka.common.serialization.StringSerializer
@@ -194,21 +197,28 @@ abstract class KafkaSpec {
     }
   }
 
-  // Under KRaft, producing before the replica log exists can wedge an idempotent producer on
-  // OutOfOrderSequenceException; describeTopic shows a leader too early. Off runTest so the timeout is real time.
-  private suspend fun Admin.awaitLeaders(topic: NewTopic): Unit =
+  // Off runTest so the timeout is real time.
+  private suspend fun until(timeout: kotlin.time.Duration, condition: suspend () -> Boolean): Unit =
     withContext(Dispatchers.Default) {
-      withTimeout(10.seconds) {
-        while (!leadersReady(topic)) delay(50.milliseconds)
+      withTimeout(timeout) {
+        while (!condition()) delay(50.milliseconds)
       }
     }
 
-  private suspend fun Admin.leadersReady(topic: NewTopic): Boolean {
+  // Under KRaft, producing before the replica log exists can wedge an idempotent producer on
+  // OutOfOrderSequenceException; describeTopic shows a leader too early.
+  private suspend fun Admin.awaitLeaders(topic: NewTopic): Unit =
+    until(10.seconds) { leadersReady(topic) }
+
+  // The broker can briefly report a freshly created topic as unknown, so that counts as not ready yet
+  private suspend fun Admin.leadersReady(topic: NewTopic): Boolean = try {
     val leaders = describeTopic(topic.name())?.partitions()?.map { partition ->
       partition.leader()?.let { TopicPartitionReplica(topic.name(), partition.partition(), it.id()) }
     }
-    return if (leaders == null || leaders.any { it == null }) false
+    if (leaders == null || leaders.any { it == null }) false
     else describeReplicaLogDirs(leaders.filterNotNull()).all().await().values.all { it.currentReplicaLogDir != null }
+  } catch (_: UnknownTopicOrPartitionException) {
+    false
   }
 
   @Suppress("ObjectInheritsException", "unused")
@@ -247,14 +257,34 @@ abstract class KafkaSpec {
       }
     }
 
+  // Reads from the group's committed offsets up to the end offsets; a time window passes on a slow group join.
+  // assign, not subscribe, so the group is never joined or rebalanced.
   suspend fun NewTopic.shouldBeEmpty() {
-    val res = withTimeoutOrNull(100.milliseconds) {
-      KafkaReceiver()
-        .receive(name())
-        .take(1)
-        .toList()
+    val consumerProperties = Properties().apply {
+      put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.bootstrapServers)
+      put(ConsumerConfig.GROUP_ID_CONFIG, receiverSetting().groupId)
+      put(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed")
+      put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false")
     }
-    if (res != null) throw AssertionError("Expected test to timeout, but found $res")
+    val unconsumed = withContext(Dispatchers.IO) {
+      KafkaConsumer(consumerProperties, StringDeserializer(), StringDeserializer()).use { consumer ->
+        val partitions = consumer.partitionsFor(name()).map { TopicPartition(it.topic(), it.partition()) }
+        consumer.assign(partitions)
+        val committed = consumer.committed(partitions.toSet())
+        partitions.forEach { partition ->
+          committed[partition]?.let { consumer.seek(partition, it.offset()) }
+            ?: consumer.seekToBeginning(listOf(partition))
+        }
+        val end = consumer.endOffsets(partitions)
+        val found = mutableListOf<ConsumerRecord<String, String>>()
+        until(10.seconds) {
+          found += consumer.poll(Duration.ofMillis(100))
+          partitions.all { consumer.position(it) >= end.getValue(it) }
+        }
+        found
+      }
+    }
+    if (unconsumed.isNotEmpty()) throw AssertionError("Expected no unconsumed records, but found $unconsumed")
   }
 
   suspend infix fun NewTopic.assertHasRecord(records: ProducerRecord<String, String>) {
