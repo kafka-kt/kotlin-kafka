@@ -5,7 +5,7 @@ kotlinx-coroutines = "1.10.1"
 dokka = "2.0.0"
 knit = "0.5.0"
 kover = "0.9.1"
-testcontainers-kafka = "1.20.4"
+testcontainers = "2.0.5"
 slf4j = "2.0.16"
 spotless = "7.0.2"
 publish = "0.30.0"
@@ -19,7 +19,7 @@ kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-t
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 slf4j-simple = { module = "org.slf4j:slf4j-simple", version.ref = "slf4j" }
 
-testcontainers-kafka = { module = "org.testcontainers:kafka", version.ref = "testcontainers-kafka" }
+testcontainers-kafka = { module = "org.testcontainers:testcontainers-kafka", version.ref = "testcontainers" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
