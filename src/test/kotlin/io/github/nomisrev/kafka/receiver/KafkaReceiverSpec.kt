@@ -91,6 +91,7 @@ class KafkaReceiverSpec : KafkaSpec() {
         .receive(topic.name())
         .buffer(largeCount)
         .take(largeCount)
+        .onEach { it.offset.acknowledge() }
         .count(),
       largeCount
     )
@@ -161,6 +162,7 @@ class KafkaReceiverSpec : KafkaSpec() {
         .map {
           yield()
           KeyValue(it.key(), it.value())
+            .also { _ -> it.offset.acknowledge() }
         }
 
     assertEquals(
