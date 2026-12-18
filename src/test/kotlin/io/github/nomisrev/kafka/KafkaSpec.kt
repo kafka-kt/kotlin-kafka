@@ -2,6 +2,7 @@ package io.github.nomisrev.kafka
 
 import io.github.nomisRev.kafka.Admin
 import io.github.nomisRev.kafka.AdminSettings
+import io.github.nomisRev.kafka.await
 import io.github.nomisRev.kafka.createTopic
 import io.github.nomisRev.kafka.deleteTopic
 import io.github.nomisRev.kafka.describeTopic
@@ -14,10 +15,14 @@ import io.github.nomisRev.kafka.receiver.KafkaReceiver
 import io.github.nomisRev.kafka.receiver.ReceiverSettings
 import io.github.nomisrev.kafka.receiver.KeyValue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.AdminClientConfig
@@ -34,6 +39,7 @@ import org.apache.kafka.common.Metric
 import org.apache.kafka.common.MetricName
 import org.apache.kafka.common.PartitionInfo
 import org.apache.kafka.common.TopicPartition
+import org.apache.kafka.common.TopicPartitionReplica
 import org.apache.kafka.common.Uuid
 import org.apache.kafka.common.serialization.StringDeserializer
 import org.apache.kafka.common.serialization.StringSerializer
@@ -76,7 +82,6 @@ abstract class KafkaSpec {
     @JvmStatic
     val kafka: Kafka =
       Kafka().apply {
-        withExposedPorts(9092, 9093)
         withNetworkAliases("broker")
         withEnv("KAFKA_HOST_NAME", "broker")
         withEnv("KAFKA_CONFLUENT_LICENSE_TOPIC_REPLICATION_FACTOR", "1")
@@ -85,7 +90,7 @@ abstract class KafkaSpec {
           "KAFKA_TRANSACTION_ABORT_TIMED_OUT_TRANSACTION_CLEANUP_INTERVAL_MS",
           transactionTimeoutInterval.inWholeMilliseconds.toString()
         )
-        withEnv("KAFKA_AUTHORIZER_CLASS_NAME", "kafka.security.authorizer.AclAuthorizer")
+        withEnv("KAFKA_AUTHORIZER_CLASS_NAME", "org.apache.kafka.metadata.authorizer.StandardAuthorizer")
         withEnv("KAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND", "true")
         withReuse(true)
       }
@@ -178,6 +183,7 @@ abstract class KafkaSpec {
       val topic = NewTopic(nextTopicName(), partitions, replicationFactor).configs(topicConfig)
       admin {
         createTopic(topic)
+        awaitLeaders(topic)
         try {
           TopicTestScope(topic, this@runTest).test(topic)
         } finally {
@@ -186,6 +192,23 @@ abstract class KafkaSpec {
         }
       }
     }
+  }
+
+  // Under KRaft, producing before the replica log exists can wedge an idempotent producer on
+  // OutOfOrderSequenceException; describeTopic shows a leader too early. Off runTest so the timeout is real time.
+  private suspend fun Admin.awaitLeaders(topic: NewTopic): Unit =
+    withContext(Dispatchers.Default) {
+      withTimeout(10.seconds) {
+        while (!leadersReady(topic)) delay(50.milliseconds)
+      }
+    }
+
+  private suspend fun Admin.leadersReady(topic: NewTopic): Boolean {
+    val leaders = describeTopic(topic.name())?.partitions()?.map { partition ->
+      partition.leader()?.let { TopicPartitionReplica(topic.name(), partition.partition(), it.id()) }
+    }
+    return if (leaders == null || leaders.any { it == null }) false
+    else describeReplicaLogDirs(leaders.filterNotNull()).all().await().values.all { it.currentReplicaLogDir != null }
   }
 
   @Suppress("ObjectInheritsException", "unused")
