@@ -12,114 +12,102 @@ import org.apache.kafka.clients.consumer.ConsumerConfig
 import org.apache.kafka.clients.producer.ProducerConfig
 import org.apache.kafka.common.serialization.StringDeserializer
 import org.apache.kafka.common.serialization.StringSerializer
-import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.types.shouldBeSameInstanceAs
 import java.util.Properties
-import kotlin.test.assertEquals
-import kotlin.test.assertSame
 
-class SettingsFromPropertiesSpec {
-  private fun props(vararg pairs: Pair<String, Any>): Properties =
-    Properties().apply { putAll(pairs.toMap()) }
+private fun props(vararg pairs: Pair<String, Any>): Properties =
+  Properties().apply { putAll(pairs.toMap()) }
 
-  @Test
-  fun `AdminSettings reads bootstrap servers`() {
+class SettingsFromPropertiesSpec : FunSpec({
+
+  test("AdminSettings reads bootstrap servers") {
     val properties = props(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG to "localhost:9092", "client.id" to "admin")
     val settings = AdminSettings(properties)
-    assertEquals("localhost:9092", settings.bootstrapServer)
-    assertEquals("admin", settings.properties()["client.id"])
+    settings.bootstrapServer shouldBe "localhost:9092"
+    settings.properties()["client.id"] shouldBe "admin"
   }
 
-  @Test
-  fun `AdminSettings joins list bootstrap servers`() {
+  test("AdminSettings joins list bootstrap servers") {
     val properties = props(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG to listOf("a:9092", "b:9092"))
-    assertEquals("a:9092,b:9092", AdminSettings(properties).bootstrapServer)
+    AdminSettings(properties).bootstrapServer shouldBe "a:9092,b:9092"
   }
 
-  @Test
-  fun `AdminSettings fails without bootstrap servers`() {
-    val message = assertThrows<IllegalArgumentException> { AdminSettings(Properties()) }.message
-    assertEquals("Missing required property 'bootstrap.servers'", message)
+  test("AdminSettings fails without bootstrap servers") {
+    val message = shouldThrow<IllegalArgumentException> { AdminSettings(Properties()) }.message
+    message shouldBe "Missing required property 'bootstrap.servers'"
   }
 
-  @Test
-  fun `ReceiverSettings reads required and optional properties`() {
+  test("ReceiverSettings reads required and optional properties") {
     val properties = props(
       ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG to "localhost:9092",
       ConsumerConfig.GROUP_ID_CONFIG to "group",
       ConsumerConfig.AUTO_OFFSET_RESET_CONFIG to "latest",
     )
     val settings = ReceiverSettings(properties, StringDeserializer(), StringDeserializer())
-    assertEquals("localhost:9092", settings.bootstrapServers)
-    assertEquals("group", settings.groupId)
-    assertEquals(AutoOffsetReset.Latest, settings.autoOffsetReset)
-    assertSame(properties, settings.properties)
+    settings.bootstrapServers shouldBe "localhost:9092"
+    settings.groupId shouldBe "group"
+    settings.autoOffsetReset shouldBe AutoOffsetReset.Latest
+    settings.properties shouldBeSameInstanceAs properties
   }
 
-  @Test
-  fun `ReceiverSettings without key uses NothingDeserializer and defaults auto offset reset`() {
+  test("ReceiverSettings without key uses NothingDeserializer and defaults auto offset reset") {
     val properties = props(
       ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG to "localhost:9092",
       ConsumerConfig.GROUP_ID_CONFIG to "group",
     )
     val settings = ReceiverSettings(properties, StringDeserializer())
-    assertSame(NothingDeserializer, settings.keyDeserializer)
-    assertEquals(AutoOffsetReset.Earliest, settings.autoOffsetReset)
+    settings.keyDeserializer shouldBeSameInstanceAs NothingDeserializer
+    settings.autoOffsetReset shouldBe AutoOffsetReset.Earliest
   }
 
-  @Test
-  fun `ReceiverSettings fails without group id`() {
+  test("ReceiverSettings fails without group id") {
     val properties = props(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG to "localhost:9092")
-    val message = assertThrows<IllegalArgumentException> {
+    val message = shouldThrow<IllegalArgumentException> {
       ReceiverSettings(properties, StringDeserializer())
     }.message
-    assertEquals("Missing required property 'group.id'", message)
+    message shouldBe "Missing required property 'group.id'"
   }
 
-  @Test
-  fun `ReceiverSettings fails with invalid auto offset reset`() {
+  test("ReceiverSettings fails with invalid auto offset reset") {
     val properties = props(
       ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG to "localhost:9092",
       ConsumerConfig.GROUP_ID_CONFIG to "group",
       ConsumerConfig.AUTO_OFFSET_RESET_CONFIG to "wrong",
     )
-    val message = assertThrows<IllegalArgumentException> {
+    val message = shouldThrow<IllegalArgumentException> {
       ReceiverSettings(properties, StringDeserializer())
     }.message
-    assertEquals(
-      "Invalid value 'wrong' for property 'auto.offset.reset', expected one of earliest, latest, none",
-      message
-    )
+    message shouldBe "Invalid value 'wrong' for property 'auto.offset.reset', expected one of earliest, latest, none"
   }
 
-  @Test
-  fun `PublisherSettings reads required and optional properties`() {
+  test("PublisherSettings reads required and optional properties") {
     val properties = props(
       ProducerConfig.BOOTSTRAP_SERVERS_CONFIG to "localhost:9092",
       ProducerConfig.ACKS_CONFIG to "1",
     )
     val settings = PublisherSettings(properties, StringSerializer(), StringSerializer())
-    assertEquals("localhost:9092", settings.bootstrapServers)
-    assertEquals(Acks.One, settings.acknowledgments)
-    assertSame(properties, settings.properties)
+    settings.bootstrapServers shouldBe "localhost:9092"
+    settings.acknowledgments shouldBe Acks.One
+    settings.properties shouldBeSameInstanceAs properties
   }
 
-  @Test
-  fun `PublisherSettings without key maps -1 acks to All`() {
+  test("PublisherSettings without key maps -1 acks to All") {
     val properties = props(
       ProducerConfig.BOOTSTRAP_SERVERS_CONFIG to "localhost:9092",
       ProducerConfig.ACKS_CONFIG to "-1",
     )
     val settings = PublisherSettings(properties, StringSerializer())
-    assertSame(NothingSerializer, settings.keySerializer)
-    assertEquals(Acks.All, settings.acknowledgments)
+    settings.keySerializer shouldBeSameInstanceAs NothingSerializer
+    settings.acknowledgments shouldBe Acks.All
   }
 
-  @Test
-  fun `PublisherSettings fails without bootstrap servers`() {
-    val message = assertThrows<IllegalArgumentException> {
+  test("PublisherSettings fails without bootstrap servers") {
+    val message = shouldThrow<IllegalArgumentException> {
       PublisherSettings(Properties(), StringSerializer())
     }.message
-    assertEquals("Missing required property 'bootstrap.servers'", message)
+    message shouldBe "Missing required property 'bootstrap.servers'"
   }
-}
+})
