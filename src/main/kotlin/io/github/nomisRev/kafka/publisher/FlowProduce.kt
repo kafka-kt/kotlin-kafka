@@ -211,26 +211,28 @@ private fun <Key, Value> Flow<ProducerRecord<Key, Value>>.produceImpl(
     }
   }
 
+  /* Callbacks can run concurrently (Kafka's network thread, and the caller's thread when `send` throws).
+   * Only count a record as done once its result or error has been recorded:
+   * otherwise another callback can see inFlight == 0 and close the channel before this one is accounted for. */
   val callback = Callback { metadata, exception ->
-    inFlight.decrementAndGet()
-    when {
-      // Dropping RecordMetadata, should we add listener?
-      state.get() === COMPLETE && stopOnError -> Unit
-      state.get() === COMPLETE || isClosedForSend ->
-        complete(IllegalStateException("state.get() === COMPLETE || isClosedForSend: bug in FlowProduce. Contact maintainers."))
+    try {
+      when {
+        // Dropping RecordMetadata, should we add listener?
+        state.get() === COMPLETE && stopOnError -> Unit
+        state.get() === COMPLETE || isClosedForSend ->
+          complete(IllegalStateException("state.get() === COMPLETE || isClosedForSend: bug in FlowProduce. Contact maintainers."))
 
-      exception != null -> {
-        log.trace("Sender failed: ", exception)
-        checkException(exception) {
-          trySendBlocking(Result.failure(exception)).getOrThrow()
-          attemptDoneToComplete()
+        exception != null -> {
+          log.trace("Sender failed: ", exception)
+          checkException(exception) {
+            trySendBlocking(Result.failure(exception)).getOrThrow()
+          }
         }
-      }
 
-      else -> {
-        trySendBlocking(Result.success(metadata)).getOrThrow()
-        attemptDoneToComplete()
+        else -> trySendBlocking(Result.success(metadata)).getOrThrow()
       }
+    } finally {
+      if (inFlight.decrementAndGet() == 0) attemptDoneToComplete()
     }
   }
 
