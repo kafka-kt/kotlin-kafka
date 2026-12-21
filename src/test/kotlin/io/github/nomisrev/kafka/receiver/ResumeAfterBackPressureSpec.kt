@@ -19,7 +19,6 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.apache.kafka.clients.consumer.ConsumerRecords
@@ -34,7 +33,7 @@ import org.junit.jupiter.api.Test
 class ResumeAfterBackPressureSpec {
 
   @Test
-  fun `downstream catching up resumes the partitions without waiting out the paused poll`() = runBlocking {
+  suspend fun `downstream catching up resumes the partitions without waiting out the paused poll`() {
     val wakeups = LinkedBlockingQueue<Unit>()
     val backPressured = CompletableDeferred<Unit>()
 

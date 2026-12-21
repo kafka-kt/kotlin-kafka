@@ -43,7 +43,7 @@ class KafkaReceiverSpec : KafkaSpec() {
   val produced = produced()
 
   @Test
-  fun `All produced records are received`() = withTopic {
+  suspend fun `All produced records are received`() = withTopic {
     publishToKafka(topic, produced)
     assertEquals(
       KafkaReceiver()
@@ -59,7 +59,7 @@ class KafkaReceiverSpec : KafkaSpec() {
   }
 
   @Test
-  fun `All records produced while consuming are received`() = withTopic {
+  suspend fun `All records produced while consuming are received`() = withTopic {
     launch { publishToKafka(topic, produced) }
     assertEquals(
       KafkaReceiver()
@@ -74,7 +74,7 @@ class KafkaReceiverSpec : KafkaSpec() {
   }
 
   @Test
-  fun `Continuous receiving does not overflow stack`() = withTopic {
+  suspend fun `Continuous receiving does not overflow stack`() = withTopic {
     val largeCount = 20_000 // when it _was_ overflowing stack, it only took ~4095 messages.
     publishScope {
       repeat(largeCount) {
@@ -98,7 +98,7 @@ class KafkaReceiverSpec : KafkaSpec() {
   }
 
   @Test
-  fun `Can consume after backpressure`() = withTopic {
+  suspend fun `Can consume after backpressure`() = withTopic {
     publishToKafka(topic, produced)
     assertEquals(
       KafkaReceiver()
@@ -114,7 +114,7 @@ class KafkaReceiverSpec : KafkaSpec() {
   }
 
   @Test
-  fun `Concurrent commits while receiving`() = withTopic {
+  suspend fun `Concurrent commits while receiving`() = withTopic {
     publishToKafka(topic, produced)
     val receiver = KafkaReceiver(
       receiverSetting().copy(
@@ -129,7 +129,7 @@ class KafkaReceiverSpec : KafkaSpec() {
   }
 
   @Test
-  fun `All produced records with headers are received`() = withTopic(partitions = 1) {
+  suspend fun `All produced records with headers are received`() = withTopic(partitions = 1) {
     val producerRecords = produced.map { (key, value) ->
       ProducerRecord(topic.name(), key, value).apply {
         headers().add("header1", byteArrayOf(0.toByte()))
@@ -154,7 +154,7 @@ class KafkaReceiverSpec : KafkaSpec() {
   }
 
   @Test
-  fun `Should receive all records when subscribing several consumers`() = withTopic {
+  suspend fun `Should receive all records when subscribing several consumers`() = withTopic {
     publishToKafka(topic, produced)
     val consumer =
       KafkaReceiver()
@@ -175,7 +175,7 @@ class KafkaReceiverSpec : KafkaSpec() {
   }
 
   @Test
-  fun `All acknowledged messages are committed on flow completion`() = withTopic {
+  suspend fun `All acknowledged messages are committed on flow completion`() = withTopic {
     publishToKafka(topic, produced)
     val receiver = KafkaReceiver(
       receiverSetting().copy(
@@ -195,7 +195,7 @@ class KafkaReceiverSpec : KafkaSpec() {
   }
 
   @Test
-  fun `All acknowledged messages are committed on flow failure`() = withTopic {
+  suspend fun `All acknowledged messages are committed on flow failure`() = withTopic {
     publishToKafka(topic, produced)
     val receiver = KafkaReceiver(
       receiverSetting().copy(
@@ -218,7 +218,7 @@ class KafkaReceiverSpec : KafkaSpec() {
   }
 
   @Test
-  fun `All acknowledged messages are committed on flow cancellation`() = withTopic {
+  suspend fun `All acknowledged messages are committed on flow cancellation`() = withTopic {
     val scope = this
     publishToKafka(topic, produced)
     val receiver = KafkaReceiver(
@@ -243,7 +243,7 @@ class KafkaReceiverSpec : KafkaSpec() {
   }
 
   @Test
-  fun `Manual commit also commits all acknowledged offsets`() = withTopic {
+  suspend fun `Manual commit also commits all acknowledged offsets`() = withTopic {
     publishToKafka(topic, produced)
     val receiver = KafkaReceiver(
       receiverSetting().copy(
@@ -261,7 +261,7 @@ class KafkaReceiverSpec : KafkaSpec() {
   }
 
   @Test
-  fun receiveAutoAck() = withTopic {
+  suspend fun receiveAutoAck() = withTopic {
     publishToKafka(topic, produced)
     val receiver = KafkaReceiver()
 
@@ -274,7 +274,7 @@ class KafkaReceiverSpec : KafkaSpec() {
   }
 
   @Test
-  fun `receiveAutoAck does not receive same records`() = withTopic {
+  suspend fun `receiveAutoAck does not receive same records`() = withTopic {
     publishToKafka(topic, produced)
     val receiver = KafkaReceiver()
 

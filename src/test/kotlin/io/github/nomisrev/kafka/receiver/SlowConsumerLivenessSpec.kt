@@ -48,7 +48,7 @@ class SlowConsumerLivenessSpec : KafkaSpec() {
 
   // Control: proves the settings above are strict enough to catch the problem
   @Test
-  fun `blocking a plain KafkaConsumer past max poll interval loses the group membership`() =
+  suspend fun `blocking a plain KafkaConsumer past max poll interval loses the group membership`() =
     withTopic(partitions = 1) {
       publishToKafka((0 until 200).map { createProducerRecord(it, partitions = 1) })
       val groupId = "liveness-control-${UUID.randomUUID()}"
@@ -71,40 +71,38 @@ class SlowConsumerLivenessSpec : KafkaSpec() {
     }
 
   @Test
-  fun `suspending the collector past max poll interval keeps the group membership`() =
+  suspend fun `suspending the collector past max poll interval keeps the group membership`() =
     suspendPastMaxPollInterval(records = 200)
 
   // Too few records to fill the buffers
   @Test
-  fun `suspending the collector past max poll interval without a backlog keeps the group membership`() =
+  suspend fun `suspending the collector past max poll interval without a backlog keeps the group membership`() =
     suspendPastMaxPollInterval(records = 5)
 
-  private fun suspendPastMaxPollInterval(records: Int) =
+  private suspend fun suspendPastMaxPollInterval(records: Int) =
     withTopic(partitions = 1) {
       publishToKafka((0 until records).map { createProducerRecord(it, partitions = 1) })
       val groupId = "liveness-${UUID.randomUUID()}"
-      withContext(Dispatchers.Default) {
-        val received = KafkaReceiver(slowConsumerSettings(groupId))
-          .receive(topic.name())
-          .take(records)
-          .withIndex()
-          .map { (index, value) ->
-            val record = value
-            if (index == 0) {
-              val before = memberIds(groupId)
-              assertEquals(1, before.size)
+      val received = KafkaReceiver(slowConsumerSettings(groupId))
+        .receive(topic.name())
+        .take(records)
+        .withIndex()
+        .map { (index, value) ->
+          val record = value
+          if (index == 0) {
+            val before = memberIds(groupId)
+            assertEquals(1, before.size)
 
-              delay(processingDelay)
+            delay(processingDelay)
 
-              val during = memberIds(groupId)
-              assertEquals(before, during, "Consumer lost its group membership while the collector was suspended")
-            }
-            record.offset.acknowledge()
-            record.value()
-          }.toList()
+            val during = memberIds(groupId)
+            assertEquals(before, during, "Consumer lost its group membership while the collector was suspended")
+          }
+          record.offset.acknowledge()
+          record.value()
+        }.toList()
 
-        assertEquals((0 until records).map { "Message $it" }, received)
-      }
+      assertEquals((0 until records).map { "Message $it" }, received)
       // KafkaSpec expects an empty topic afterwards
       KafkaReceiver().receive(topic.name()).collectN(records)
     }

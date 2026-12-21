@@ -1,7 +1,6 @@
 package io.github.nomisrev.kafka.receiver
 
 import io.github.nomisRev.kafka.receiver.CommitStrategy
-import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.lang.IllegalArgumentException
@@ -10,7 +9,7 @@ import kotlin.time.Duration.Companion.seconds
 
 class CommitStrategySpec {
   @Test
-  fun `Negative or zero sized BySize strategy fails`() = runBlocking<Unit> {
+  fun `Negative or zero sized BySize strategy fails`() {
     val actual = assertThrows<IllegalArgumentException> {
       val _ = CommitStrategy.BySize(0)
     }.message
@@ -21,7 +20,7 @@ class CommitStrategySpec {
   }
 
   @Test
-  fun `Negative or zero sized BySizeOrTime strategy fails`() = runBlocking<Unit> {
+  fun `Negative or zero sized BySizeOrTime strategy fails`() {
     val actual = assertThrows<IllegalArgumentException> {
       val _ = CommitStrategy.BySizeOrTime(0, 1.seconds)
     }.message
@@ -32,7 +31,7 @@ class CommitStrategySpec {
   }
 
   @Test
-  fun `Negative or zero duration BySizeOrTime strategy fails`() = runBlocking<Unit> {
+  fun `Negative or zero duration BySizeOrTime strategy fails`() {
     val actual = assertThrows<IllegalArgumentException> {
       val _ = CommitStrategy.BySizeOrTime(1, 0.seconds)
     }.message
@@ -43,7 +42,7 @@ class CommitStrategySpec {
   }
 
   @Test
-  fun `Negative or zero duration ByTime strategy fails`() = runBlocking<Unit> {
+  fun `Negative or zero duration ByTime strategy fails`() {
     val actual = assertThrows<IllegalArgumentException> {
       val _ = CommitStrategy.ByTime(0.seconds)
     }.message

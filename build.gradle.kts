@@ -4,7 +4,9 @@ import org.gradle.api.tasks.testing.logging.TestLogEvent.FAILED
 import org.gradle.api.tasks.testing.logging.TestLogEvent.SKIPPED
 import org.gradle.api.tasks.testing.logging.TestLogEvent.STANDARD_ERROR
 import org.jetbrains.dokka.gradle.DokkaTask
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
   alias(libs.plugins.kotlin.jvm)
@@ -29,7 +31,11 @@ dependencies {
   testImplementation(kotlin("test"))
   testImplementation(libs.testcontainers.kafka)
   testImplementation(libs.slf4j.simple)
-  testImplementation(libs.kotlinx.coroutines.test)
+  testImplementation(platform(libs.junit.bom))
+  testImplementation(libs.junit.jupiter)
+  testRuntimeOnly(libs.junit.platform.launcher)
+  // JUnit needs kotlin-reflect to run suspend test functions
+  testRuntimeOnly(kotlin("reflect"))
 }
 
 @Suppress("OPT_IN_USAGE")
@@ -76,10 +82,23 @@ tasks {
     }
   }
 
+  // The library targets Java 8, but JUnit 6 requires Java 17, so only the tests compile and run on 17.
+  val testJavaVersion = JavaLanguageVersion.of(17)
+
+  named<JavaCompile>("compileTestJava") {
+    javaCompiler.set(project.javaToolchains.compilerFor { languageVersion.set(testJavaVersion) })
+  }
+
+  named<KotlinCompile>("compileTestKotlin") {
+    kotlinJavaToolchain.toolchain.use(project.javaToolchains.launcherFor { languageVersion.set(testJavaVersion) })
+    compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
+  }
+
   getByName("knitPrepare").dependsOn(getTasksByName("dokka", true))
 
   withType<Test>().configureEach {
     useJUnitPlatform()
+    javaLauncher.set(project.javaToolchains.launcherFor { languageVersion.set(testJavaVersion) })
     maxParallelForks = (2 * Runtime.getRuntime().availableProcessors())
     project.findProperty("stressTest")?.let { stressTest ->
       systemProperty("io.github.nomisrev.kafka.TEST_ITERATIONS", stressTest)

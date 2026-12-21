@@ -17,7 +17,6 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.apache.kafka.clients.consumer.ConsumerRebalanceListener
@@ -37,7 +36,7 @@ import org.junit.jupiter.api.Test
 class RebalanceDuringBackPressureSpec {
 
   @Test
-  fun `a rebalance that drops user paused partitions does not break the subscription`() = runBlocking {
+  suspend fun `a rebalance that drops user paused partitions does not break the subscription`() {
     val rebalanceNow = AtomicBoolean(false)
     val backPressured = CompletableDeferred<Unit>()
     val secondBatchPolled = CompletableDeferred<Unit>()
