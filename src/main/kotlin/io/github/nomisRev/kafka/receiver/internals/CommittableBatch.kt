@@ -1,13 +1,17 @@
 package io.github.nomisRev.kafka.receiver.internals
 
+import io.github.nomisRev.kafka.receiver.Offset
+import kotlinx.coroutines.CancellableContinuation
 import org.apache.kafka.clients.consumer.ConsumerRecords
 import org.apache.kafka.clients.consumer.OffsetAndMetadata
 import org.apache.kafka.common.TopicPartition
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import java.util.LinkedList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.Consumer
-import kotlin.coroutines.Continuation
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 private val logger: Logger =
   LoggerFactory.getLogger(CommittableBatch::class.java)
@@ -21,7 +25,16 @@ internal class CommittableBatch {
   
   private val latestOffsets: MutableMap<TopicPartition, Long> = HashMap()
   private var batchSize = 0
-  private var continuations: MutableList<Continuation<Unit>> = ArrayList()
+  private var continuations: MutableList<PendingCommit> = ArrayList()
+
+  /* Every [Offset.commit] that has not completed yet: the ones waiting in [continuations] for the next commit,
+   * and the ones that are part of a commit that is in flight.
+   * This is what lets [terminate] fail all of them when the poll loop stops, after which nothing would resume them. */
+  private val awaiting: MutableSet<PendingCommit> = LinkedHashSet()
+
+  /* Set once by [terminate], when the poll loop has stopped for good. */
+  private var terminated = false
+  private var terminationCause: Throwable? = null
   
   // Called from only from suspend code
   @Synchronized
@@ -45,10 +58,58 @@ internal class CommittableBatch {
     return batchSize
   }
   
-  // Called from non-suspend code, atomic??
+  /**
+   * Registers [pending] to be completed by the next commit.
+   * Returns `false`, without registering it, when the poll loop has already stopped since no commit will run anymore.
+   *
+   * Called from [Offset.commit] on the user's thread.
+   */
   @Synchronized
-  fun addContinuation(continuation: Continuation<Unit>) =
-    continuations.add(continuation)
+  fun addContinuation(pending: PendingCommit): Boolean {
+    if (terminated) return false
+    // Cancelled before it got here, see [removeContinuation]
+    if (pending.isCompleted) return true
+    continuations.add(pending)
+    awaiting.add(pending)
+    return true
+  }
+
+  /* Called when an [Offset.commit] is cancelled, from the cancelling thread. */
+  @Synchronized
+  fun removeContinuation(pending: PendingCommit) {
+    continuations.remove(pending)
+    awaiting.remove(pending)
+  }
+
+  /* Called once a [PendingCommit] has completed, from any thread. */
+  @Synchronized
+  fun forget(pending: PendingCommit) {
+    awaiting.remove(pending)
+  }
+
+  @Synchronized
+  fun isTerminated(): Boolean = terminated
+
+  /* What [terminate] was called with: the loop's failure, or `null` when it completed without one. */
+  @Synchronized
+  fun terminationCause(): Throwable? = terminationCause
+
+  /**
+   * Marks the poll loop as stopped for good: nothing will resume a waiting [Offset.commit] anymore.
+   * Returns every commit that has not completed yet, for the caller to fail outside the lock,
+   * and makes every later [addContinuation] return `false`.
+   * Only the first call has any effect, so the first [cause] is the one that is kept.
+   */
+  @Synchronized
+  fun terminate(cause: Throwable?): List<PendingCommit> {
+    if (terminated) return emptyList()
+    terminated = true
+    terminationCause = cause
+    val pending = awaiting.toList()
+    awaiting.clear()
+    continuations.clear()
+    return pending
+  }
   
   // called from suspend code
   @Synchronized
@@ -119,7 +180,7 @@ internal class CommittableBatch {
       }
       batchSize = 0
     }
-    val currentCallbackEmitters: MutableList<Continuation<Unit>>?
+    val currentCallbackEmitters: MutableList<PendingCommit>?
     if (continuations.isNotEmpty()) {
       currentCallbackEmitters = continuations
       continuations = ArrayList()
@@ -149,13 +210,50 @@ internal class CommittableBatch {
     // A new suspend fun will result in a new Continuation
     // If suspend status is not being updated because commits are attempted again by KafkaReceiver,
     // restore the emitters for the next attempt.
+    // The ones that completed meanwhile (cancelled, or failed by [terminate]) are dropped,
+    // and commits that were added while this one was in flight are kept rather than overwritten.
     if (restoreCallbackEmitters && commitArgs.continuations != null) {
-      continuations = commitArgs.continuations
+      continuations.addAll(0, commitArgs.continuations.filterNot { it.isCompleted })
     }
   }
   
   class CommitArgs internal constructor(
     val offsets: Map<TopicPartition, OffsetAndMetadata>,
-    val continuations: MutableList<Continuation<Unit>>?,
+    val continuations: MutableList<PendingCommit>?,
   )
+}
+
+/**
+ * A suspended [Offset.commit].
+ * It is completed exactly once: by the commit's result, by the poll loop stopping, or by cancelling the caller.
+ * Whichever comes first wins, and the others are ignored, so a commit callback that arrives after the caller was
+ * cancelled, or after the loop already failed it, does nothing.
+ */
+internal class PendingCommit(
+  private val continuation: CancellableContinuation<Unit>,
+  private val onCompleted: (PendingCommit) -> Unit,
+) {
+  private val completed = AtomicBoolean(false)
+
+  val isCompleted: Boolean
+    get() = completed.get()
+
+  fun succeed() {
+    if (completed.compareAndSet(false, true)) {
+      onCompleted(this)
+      continuation.resume(Unit)
+    }
+  }
+
+  fun fail(exception: Throwable) {
+    if (completed.compareAndSet(false, true)) {
+      onCompleted(this)
+      continuation.resumeWithException(exception)
+    }
+  }
+
+  /* The caller was cancelled: the continuation is already resumed with a CancellationException. */
+  fun cancelled() {
+    completed.set(true)
+  }
 }
