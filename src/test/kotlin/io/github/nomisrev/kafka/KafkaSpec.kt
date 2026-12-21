@@ -16,11 +16,11 @@ import io.github.nomisRev.kafka.receiver.ReceiverSettings
 import io.github.nomisrev.kafka.receiver.KeyValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.apache.kafka.clients.admin.Admin
@@ -176,19 +176,19 @@ abstract class KafkaSpec {
     }
   }
 
-  fun withTopic(
+  suspend fun withTopic(
     topicConfig: Map<String, String> = emptyMap(),
     partitions: Int = 4,
     replicationFactor: Short = 1,
     test: suspend TopicTestScope.(NewTopic) -> Unit
   ): Unit = repeat(testIterations) {
-    runTest {
+    coroutineScope {
       val topic = NewTopic(nextTopicName(), partitions, replicationFactor).configs(topicConfig)
       admin {
         createTopic(topic)
         awaitLeaders(topic)
         try {
-          TopicTestScope(topic, this@runTest).test(topic)
+          TopicTestScope(topic, this@coroutineScope).test(topic)
         } finally {
           topic.shouldBeEmpty()
           deleteTopic(topic.name())
@@ -197,12 +197,9 @@ abstract class KafkaSpec {
     }
   }
 
-  // Off runTest so the timeout is real time.
   private suspend fun until(timeout: kotlin.time.Duration, condition: suspend () -> Boolean): Unit =
-    withContext(Dispatchers.Default) {
-      withTimeout(timeout) {
-        while (!condition()) delay(50.milliseconds)
-      }
+    withTimeout(timeout) {
+      while (!condition()) delay(50.milliseconds)
     }
 
   // Under KRaft, producing before the replica log exists can wedge an idempotent producer on

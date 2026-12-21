@@ -20,7 +20,7 @@ import kotlin.test.assertEquals
 class KafkaPublisherSpec : KafkaSpec() {
 
   @Test
-  fun `All offered messages are received`() = withTopic {
+  suspend fun `All offered messages are received`() = withTopic {
     val records = produce(10_000)
     publishScope {
       offer(records)
@@ -30,7 +30,7 @@ class KafkaPublisherSpec : KafkaSpec() {
   }
 
   @Test
-  fun `Can receive all messages that were published on the right partitions`() = withTopic {
+  suspend fun `Can receive all messages that were published on the right partitions`() = withTopic {
     val records = produce(3)
     publishScope {
       publish(records)
@@ -40,7 +40,7 @@ class KafkaPublisherSpec : KafkaSpec() {
   }
 
   @Test
-  fun `A failure in a produce block, rethrows the error`() = withTopic {
+  suspend fun `A failure in a produce block, rethrows the error`() = withTopic {
     val record = createProducerRecord(0)
 
     val exception = assertThrows<RuntimeException> {
@@ -55,7 +55,7 @@ class KafkaPublisherSpec : KafkaSpec() {
   }
 
   @Test
-  fun `A failure in a produce block with a concurrent launch cancels the launch, rethrows the error`() = withTopic {
+  suspend fun `A failure in a produce block with a concurrent launch cancels the launch, rethrows the error`() = withTopic {
     val cancelSignal = CompletableDeferred<CancellationException>()
     val exception = assertThrows<RuntimeException> {
       publishScope<Unit> {
@@ -76,7 +76,7 @@ class KafkaPublisherSpec : KafkaSpec() {
   }
 
   @Test
-  fun `A failed offer is rethrown at the end`() = withTopic {
+  suspend fun `A failed offer is rethrown at the end`() = withTopic {
     val record = createProducerRecord(0)
 
     val exception = assertThrows<RuntimeException> {
@@ -91,7 +91,7 @@ class KafkaPublisherSpec : KafkaSpec() {
   }
 
   @Test
-  fun `An async failure is rethrow at the end`() = withTopic {
+  suspend fun `An async failure is rethrow at the end`() = withTopic {
     val records = produce(3)
 
     val exception = assertThrows<RuntimeException> {
@@ -106,7 +106,7 @@ class KafkaPublisherSpec : KafkaSpec() {
   }
 
   @Test
-  fun `A failure of a sendAwait can be caught in the block`() = withTopic {
+  suspend fun `A failure of a sendAwait can be caught in the block`() = withTopic {
     val record0 = createProducerRecord(0)
     val record1 = createProducerRecord(1)
 
@@ -121,7 +121,7 @@ class KafkaPublisherSpec : KafkaSpec() {
   }
 
   @Test
-  fun `concurrent publishing`() = withTopic {
+  suspend fun `concurrent publishing`() = withTopic {
     val count = 4
     val records =
       (0..<count).map { base ->
@@ -141,7 +141,7 @@ class KafkaPublisherSpec : KafkaSpec() {
   }
 
   @Test
-  fun `transaction an receive all messages that were published on the right partitions`() = withTopic {
+  suspend fun `transaction an receive all messages that were published on the right partitions`() = withTopic {
     val count = 3
     val records = (0..count).map(::createProducerRecord)
     val settings = publisherSettings(Acks.All) {
@@ -161,7 +161,7 @@ class KafkaPublisherSpec : KafkaSpec() {
   }
 
   @Test
-  fun `A failure in a transaction aborts the transaction`() = withTopic {
+  suspend fun `A failure in a transaction aborts the transaction`() = withTopic {
     val records = produce(3)
     val settings = publisherSettings(Acks.All) {
       put(ProducerConfig.TRANSACTIONAL_ID_CONFIG, "A failure in a transaction aborts")
@@ -183,7 +183,7 @@ class KafkaPublisherSpec : KafkaSpec() {
   }
 
   @Test
-  fun `An async failure in a transaction aborts the transaction`() = withTopic {
+  suspend fun `An async failure in a transaction aborts the transaction`() = withTopic {
     val records = produce(3)
     val settings = publisherSettings(Acks.All) {
       put(ProducerConfig.TRANSACTIONAL_ID_CONFIG, "An async failure in a transaction aborts")
@@ -205,7 +205,7 @@ class KafkaPublisherSpec : KafkaSpec() {
   }
 
   @Test
-  fun `transaction - concurrent publishing`() = withTopic {
+  suspend fun `transaction - concurrent publishing`() = withTopic {
     val count = 4
     val records =
       (0..<count).map { base ->
@@ -234,7 +234,7 @@ class KafkaPublisherSpec : KafkaSpec() {
   }
 
   @Test
-  fun `Only one KafkaProducer can have transactional_id at once, ProducerFencedException is fatal`() = withTopic {
+  suspend fun `Only one KafkaProducer can have transactional_id at once, ProducerFencedException is fatal`() = withTopic {
     val settings = publisherSettings(Acks.All) {
       put(ProducerConfig.TRANSACTIONAL_ID_CONFIG, "Only one KafkaProducer can have transactional.id")
       put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true")
@@ -270,7 +270,7 @@ class KafkaPublisherSpec : KafkaSpec() {
   }
 
   @Test
-  fun `idempotent publisher`() = withTopic {
+  suspend fun `idempotent publisher`() = withTopic {
     val records = produce(10)
     launch(start = UNDISPATCHED) {
       KafkaPublisher(publisherSettings {

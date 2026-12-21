@@ -22,7 +22,7 @@ import kotlin.test.assertEquals
 
 class FlowProduceSpec : KafkaSpec() {
   @Test
-  fun `produce - All offered messages are received`() = withTopic {
+  suspend fun `produce - All offered messages are received`() = withTopic {
     val count = 10_000
     val records = produce(count)
       .asFlow()
@@ -37,7 +37,7 @@ class FlowProduceSpec : KafkaSpec() {
   }
 
   @Test
-  fun `produce - Failure does not stop previous send messages`() = withTopic {
+  suspend fun `produce - Failure does not stop previous send messages`() = withTopic {
     var count = 0
     val records = produce(10)
     val flow = records
@@ -59,7 +59,7 @@ class FlowProduceSpec : KafkaSpec() {
   }
 
   @Test
-  fun `produce - Can handle exception from upstream`() = withTopic {
+  suspend fun `produce - Can handle exception from upstream`() = withTopic {
     val records = produce(0..4)
     val records2 = produce(5..10)
     val allRecords = records + records2
@@ -80,7 +80,7 @@ class FlowProduceSpec : KafkaSpec() {
   }
 
   @Test
-  fun `produce - Can handle exception from producer`() = withTopic {
+  suspend fun `produce - Can handle exception from producer`() = withTopic {
     val buffer = mutableListOf<Result<RecordMetadata>>()
     val records = produce(10)
 
@@ -103,7 +103,7 @@ class FlowProduceSpec : KafkaSpec() {
   }
 
   @Test
-  fun `produce - Can catch exception from producer`() = withTopic {
+  suspend fun `produce - Can catch exception from producer`() = withTopic {
     val error = CompletableDeferred<Throwable>()
     val records = produce(10)
 
@@ -122,7 +122,7 @@ class FlowProduceSpec : KafkaSpec() {
   }
 
   @Test
-  fun `produceOrThrow - All offered messages are received`() = withTopic {
+  suspend fun `produceOrThrow - All offered messages are received`() = withTopic {
     val records = produce(10)
       .asFlow()
       .flowOn(Dispatchers.IO)
@@ -136,7 +136,7 @@ class FlowProduceSpec : KafkaSpec() {
   }
 
   @Test
-  fun `produceOrThrow - Failure does not stop previous send messages`() = withTopic {
+  suspend fun `produceOrThrow - Failure does not stop previous send messages`() = withTopic {
     val records = produce(10)
     val flow = records
       .asFlow()
@@ -155,7 +155,7 @@ class FlowProduceSpec : KafkaSpec() {
   }
 
   @Test
-  fun `produceOrThrow - Can catch exception from producer`() = withTopic {
+  suspend fun `produceOrThrow - Can catch exception from producer`() = withTopic {
     val error = CompletableDeferred<Throwable>()
     val records = produce(10)
 
@@ -175,7 +175,7 @@ class FlowProduceSpec : KafkaSpec() {
 
   @Test
   @Ignore
-  fun stressSlow() = withTopic {
+  suspend fun stressSlow() = withTopic {
     val records = produce(10)
 
     val flow = records.asFlow()
