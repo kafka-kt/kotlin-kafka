@@ -37,6 +37,13 @@ public interface Offset {
    *
    * If commit fails with [RetriableCommitFailedException]
    * the commit operation is retried [ReceiverSettings.maxCommitAttempts] times before this method returns.
+   *
+   * This method is cancellable. Cancelling it does not undo the acknowledgement,
+   * so the offset may still be committed later.
+   *
+   * Commits are only made while the receiver [Flow] is running. If the receiver fails or completes
+   * while this method is suspended, or before it is called, it throws an [IllegalStateException],
+   * whose cause is the receiver's failure, if there was one.
    */
   public suspend fun commit()
 }

@@ -12,9 +12,7 @@ import java.time.Duration as JavaDuration
 import java.time.Duration.ofSeconds
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
-import kotlin.coroutines.suspendCoroutine
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.toJavaDuration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart.LAZY
@@ -36,6 +34,7 @@ import kotlinx.coroutines.handleCoroutineException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.whileSelect
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.apache.kafka.clients.consumer.*
 import org.apache.kafka.common.TopicPartition
@@ -86,12 +85,19 @@ internal class EventLoop<K, V>(
         if (topicNames.isNotEmpty()) subscribe(topicNames)
         schedulePoll()
         commitManager.start()
-      }.onCompletion {
+      }.onCompletion { cause ->
         commitBatchSignal.close()
-        withContext(scope.coroutineContext) {
-          commitManager.cancelAndJoin()
-          consumer.wakeup()
-          close(settings.closeTimeout)
+        try {
+          withContext(scope.coroutineContext) {
+            commitManager.cancelAndJoin()
+            consumer.wakeup()
+            close(settings.closeTimeout)
+          }
+        } finally {
+          /* Commit-on-close above completes the commits it could make,
+           * any commit still waiting now would never be resumed.
+           * A CancellationException (cancelled collector, `take`, ...) means the receiver stopped, it did not fail. */
+          failPendingCommits(cause?.takeUnless { it is CancellationException })
         }
       }
 
@@ -133,10 +139,16 @@ internal class EventLoop<K, V>(
   }
 
   @ConsumerThread
+  @OptIn(DelicateCoroutinesApi::class)
   private fun poll() {
     checkConsumerThread("poll")
+    /* Once the channel is closed the loop has stopped for good, and polling again would only repeat its failure.
+     * Commits are polled for by commit-on-close from then on. */
+    if (channel.isClosedForSend) return
     try {
       runCommitIfRequired(false)
+      // The commit polls too (see commitAsync), which can end the loop
+      if (channel.isClosedForSend) return
 
       val pauseForDeferredCommit =
         (settings.maxDeferredCommits > 0 && commitBatch.deferredCount() >= settings.maxDeferredCommits)
@@ -382,8 +394,8 @@ internal class EventLoop<K, V>(
     checkConsumerThread("commitSuccess")
     if (offsets.isNotEmpty()) consecutiveCommitFailures.set(0)
     schedulePollAfterRetrying()
-    commitArgs.continuations?.forEach { cont ->
-      cont.resume(Unit)
+    commitArgs.continuations?.forEach { pending ->
+      pending.succeed()
     }
   }
 
@@ -403,8 +415,8 @@ internal class EventLoop<K, V>(
       } else {
         commitPending.set(false)
         commitBatch.restoreOffsets(commitArgs, false)
-        continuations.forEach { cont ->
-          cont.resumeWithException(exception)
+        continuations.forEach { pending ->
+          pending.fail(exception)
         }
       }
     } else {
@@ -505,13 +517,23 @@ internal class EventLoop<K, V>(
   ) : Offset {
     private val acknowledged = AtomicBoolean(false)
 
-    // TODO should throw if called after Flow finished
-    //   Or, onCommitDropped (?)
-    override suspend fun commit(): Unit =
-      if (maybeUpdateOffset() > 0) suspendCoroutine { cont ->
-        commitBatch.addContinuation(cont)
-        scheduleCommitIfRequired()
-      } else Unit
+    /* Commit results are only delivered from inside `consumer.poll`,
+     * so once the poll loop has stopped nothing could resume this anymore: it fails instead.
+     * It is cancellable, a cancelled commit is removed from the batch, but its offset stays acknowledged. */
+    override suspend fun commit() {
+      if (commitBatch.isTerminated()) throw receiverStopped()
+      if (maybeUpdateOffset() == 0) return
+      suspendCancellableCoroutine { cont ->
+        val pending = PendingCommit(cont, commitBatch::forget)
+        cont.invokeOnCancellation {
+          pending.cancelled()
+          commitBatch.removeContinuation(pending)
+        }
+        // The loop can stop between the check above and here
+        if (commitBatch.addContinuation(pending)) scheduleCommitIfRequired()
+        else pending.fail(receiverStopped())
+      }
+    }
 
     // TODO should throw if called after Flow finished
     //    Or, onCommitDropped (?)
@@ -532,10 +554,39 @@ internal class EventLoop<K, V>(
   @OptIn(InternalCoroutinesApi::class)
   private fun closeChannel(e: Throwable) {
     val alreadyClosed = !channel.close(e)
+    // Nothing polls anymore, so no commit result will arrive
+    failPendingCommits(e)
     if (alreadyClosed) {
       handleCoroutineException(outerContext, e)
     }
   }
+
+  /**
+   * The poll loop has stopped for good, with [cause] or without (`null`).
+   * Fails every [Offset.commit] that is still waiting, and every later one, since commit results are only delivered
+   * from inside `consumer.poll`. Only the first call has any effect.
+   */
+  private fun failPendingCommits(cause: Throwable?) {
+    val pending = commitBatch.terminate(cause)
+    if (pending.isNotEmpty()) {
+      logger.debug("Failing {} pending commit(s), the poll loop stopped", pending.size)
+      pending.forEach { it.fail(receiverStopped()) }
+    }
+  }
+
+  /* A new exception for every caller, with the loop's failure as cause.
+   * Never the failure itself: if that were a CancellationException, the caller would look cancelled instead of failed. */
+  private fun receiverStopped(): Throwable =
+    when (val cause = commitBatch.terminationCause()) {
+      null -> IllegalStateException(
+        "Offset.commit() failed: the KafkaReceiver has completed, so it no longer commits offsets."
+      )
+
+      else -> IllegalStateException(
+        "Offset.commit() failed: the KafkaReceiver failed, so it no longer commits offsets.",
+        cause
+      )
+    }
 
   /**
    * A suspend function that will schedule [commit] based on the [AckMode], [CommitStrategy] and [commitBatchSignal].
