@@ -15,6 +15,16 @@
       ],
       "groupName": "all dependencies",
       "groupSlug": "all"
+    },
+    {
+      "description": "Stay on JUnit 5: JUnit 6 needs Java 17, but the tests run on Java 11",
+      "matchPackageNames": [
+        "org.junit:junit-bom"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
     }
   ]
 }

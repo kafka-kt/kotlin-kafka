@@ -3,12 +3,14 @@ package io.github.nomisrev.kafka.receiver
 import io.github.nomisRev.kafka.receiver.CommitStrategy
 import io.github.nomisRev.kafka.receiver.ReceiverSettings
 import io.github.nomisRev.kafka.receiver.internals.EventLoop
+import io.kotest.assertions.withClue
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.comparables.shouldBeLessThan
 import java.time.Duration as JavaDuration
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -19,7 +21,6 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.apache.kafka.clients.consumer.ConsumerRecords
@@ -28,13 +29,10 @@ import org.apache.kafka.clients.consumer.OffsetResetStrategy
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.errors.WakeupException
 import org.apache.kafka.common.serialization.StringDeserializer
-import org.junit.jupiter.api.Test
 
 /** Resuming after back pressure must not wait out the paused poll's `pollTimeout`. */
-class ResumeAfterBackPressureSpec {
-
-  @Test
-  fun `downstream catching up resumes the partitions without waiting out the paused poll`() = runBlocking {
+class ResumeAfterBackPressureSpec : FunSpec({
+  test("downstream catching up resumes the partitions without waiting out the paused poll") {
     val wakeups = LinkedBlockingQueue<Unit>()
     val backPressured = CompletableDeferred<Unit>()
 
@@ -98,11 +96,12 @@ class ResumeAfterBackPressureSpec {
       withTimeout(30.seconds) { lastRecordReceived.await() }
       val resumedAfter = released.elapsedNow()
 
-      assertTrue(
-        resumedAfter < POLL_TIMEOUT / 2,
+      withClue(
         "Expected the partitions to resume as soon as downstream caught up, but the next record took " +
           "$resumedAfter, close to the $POLL_TIMEOUT poll timeout"
-      )
+      ) {
+        resumedAfter shouldBeLessThan POLL_TIMEOUT / 2
+      }
     } finally {
       collecting.cancelAndJoin()
       collectorScope.coroutineContext[Job]?.cancelAndJoin()
@@ -111,7 +110,7 @@ class ResumeAfterBackPressureSpec {
       collectorDispatcher.close()
     }
   }
-}
+})
 
 private const val CONSUMER_THREAD = "kotlin-kafka-resume-probe"
 private const val WIDEN_WINDOW_MS = 300L
